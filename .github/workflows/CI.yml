@@ -60,7 +60,7 @@ jobs:
 
     steps:
       - name: "Checkout repository"
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: "Setup PHP ${{ matrix.php-version }}"
         uses: shivammathur/setup-php@v2
@@ -69,10 +69,10 @@ jobs:
           coverage: none
           tools: composer
 
-      - name: "Setup Node 20"
-        uses: actions/setup-node@v4
+      - name: "Setup Node 24"
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
 
       - name: "Composer: require Behat ${{ matrix.behat }}"
         env:
@@ -99,7 +99,7 @@ jobs:
           echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
 
       - name: "APT: cache packages"
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: /var/cache/playwright-apt/*.deb
           key: playwright-apt-${{ runner.os }}-${{ steps.apt.outputs.image }}-${{ hashFiles('vendor/playwright-php/playwright/bin/package.json') }}
@@ -108,7 +108,7 @@ jobs:
             playwright-apt-${{ runner.os }}-
 
       - name: "Playwright: cache browsers"
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: ms-playwright-${{ runner.os }}-${{ hashFiles('vendor/playwright-php/playwright/bin/package.json') }}
