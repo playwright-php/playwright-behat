@@ -17,70 +17,115 @@ jobs:
 
   cs:
     uses: playwright-php/.github/.github/workflows/CS.yml@main
+    # with:
+      # php-version: '8.4'
+      # composer-validate: true
+      # php-cs-fixer-args: '--diff --dry-run'
 
   sa:
     uses: playwright-php/.github/.github/workflows/SA.yml@main
+    # with:
+      # php-version: '8.4'
+      # phpstan-args: 'analyse --no-progress --memory-limit=-1'
 
+  # Not the shared E2E workflow: each run first requires one Behat major with
+  # `composer require`, which the shared workflow cannot do. The steps follow E2E.yml.
+  # Browser tests run on the lowest and the highest PHP only.
   tests:
-    name: Tests (PHP ${{ matrix.php }}, Behat ${{ matrix.behat }}, ${{ matrix.dependencies }})
+    name: "Tests (PHP ${{ matrix.php-version }}, Behat ${{ matrix.behat }}, ${{ matrix.dependencies }})"
     runs-on: ubuntu-latest
+
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.2', '8.3', '8.4']
-        behat: ['^3.23']
-        dependencies: ['highest']
         include:
-          - php: '8.2'
+          - php-version: '8.2'
             behat: '^3.23'
             dependencies: 'lowest'
-          - php: '8.4'
+          - php-version: '8.6'
+            behat: '^3.23'
+            dependencies: 'highest'
+          - php-version: '8.6'
             behat: '^4.0'
             dependencies: 'highest'
 
     steps:
-      - uses: actions/checkout@v4
+      - name: "Checkout repository"
+        uses: actions/checkout@v4
 
-      - name: PHP ${{ matrix.php }}
+      - name: "Setup PHP ${{ matrix.php-version }}"
         uses: shivammathur/setup-php@v2
         with:
-          php-version: ${{ matrix.php }}
+          php-version: ${{ matrix.php-version }}
           coverage: none
           tools: composer
 
-      - name: Composer cache
+      - name: "Setup Node 20"
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: "Composer: require Behat ${{ matrix.behat }}"
+        env:
+          BEHAT: ${{ matrix.behat }}
+        run: composer require "behat/behat:$BEHAT" --no-update --no-interaction
+
+      - name: "Composer install (${{ matrix.dependencies }})"
+        uses: ramsey/composer-install@v4
+        with:
+          dependency-versions: ${{ matrix.dependencies }}
+          composer-options: --prefer-dist
+
+      # Playwright installs the system libraries of the browsers with apt. Keeping the
+      # downloaded packages spares the Ubuntu mirror, which is sometimes slow enough
+      # to stall the install for more than 5 minutes.
+      - name: "APT: keep downloaded packages"
+        id: apt
+        run: |
+          sudo mkdir -p /var/cache/playwright-apt/partial
+          sudo chown "$USER" /var/cache/playwright-apt
+          sudo chown _apt /var/cache/playwright-apt/partial
+          printf '%s\n' 'Dir::Cache::Archives "/var/cache/playwright-apt/";' 'APT::Keep-Downloaded-Packages "true";' \
+            | sudo tee /etc/apt/apt.conf.d/90-playwright-cache > /dev/null
+          echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+
+      - name: "APT: cache packages"
         uses: actions/cache@v4
         with:
-          path: ~/.composer/cache
-          key: composer-${{ runner.os }}-${{ matrix.php }}-${{ hashFiles('**/composer.json') }}
-          restore-keys: composer-${{ runner.os }}-${{ matrix.php }}-
+          path: /var/cache/playwright-apt/*.deb
+          key: playwright-apt-${{ runner.os }}-${{ steps.apt.outputs.image }}-${{ hashFiles('vendor/playwright-php/playwright/bin/package.json') }}
+          restore-keys: |
+            playwright-apt-${{ runner.os }}-${{ steps.apt.outputs.image }}-
+            playwright-apt-${{ runner.os }}-
 
-      - name: Install PHP deps
-        run: |
-          composer require "behat/behat:${{ matrix.behat }}" --no-update --no-interaction
-          if [ "${{ matrix.dependencies }}" = "lowest" ]; then
-            composer update --prefer-lowest --no-interaction --prefer-dist --no-progress
-          else
-            composer update --no-interaction --prefer-dist --no-progress
-          fi
-
-      - name: Cache Playwright browsers
+      - name: "Playwright: cache browsers"
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: ms-playwright-${{ runner.os }}-${{ hashFiles('**/composer.lock') }}
+          key: ms-playwright-${{ runner.os }}-${{ hashFiles('vendor/playwright-php/playwright/bin/package.json') }}
           restore-keys: ms-playwright-${{ runner.os }}-
 
-      - name: Install Playwright (browsers + system deps)
-        run: vendor/bin/playwright-install --with-deps
+      # No browser target: playwright-install of playwright-php/playwright 1.4 (lowest) only takes options.
+      - name: "Playwright: install browsers"
+        timeout-minutes: 15
+        run: |
+          for attempt in 1 2 3; do
+            if timeout 300 php vendor/bin/playwright-install --with-deps --verbose; then
+              exit 0
+            fi
+            echo "Attempt $attempt failed or timed out after 5 minutes, retrying."
+          done
+          exit 1
 
-      - name: PHPUnit (unit, integration and a real Behat run)
-        run: vendor/bin/phpunit
+      - name: "Run PHPUnit (unit, integration and a real Behat run)"
+        run: |
+          vendor/bin/phpunit --version
+          vendor/bin/phpunit
 
-      - name: Upload screenshots of failed scenarios
+      - name: "Screenshots: save those of failed scenarios"
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: screenshots-php${{ matrix.php }}-behat${{ matrix.behat }}-${{ matrix.dependencies }}
+          name: screenshots-php${{ matrix.php-version }}-behat${{ matrix.behat }}-${{ matrix.dependencies }}
           path: tests/Fixtures/var/screenshots/
           if-no-files-found: ignore
