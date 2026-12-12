@@ -28,11 +28,20 @@ jobs:
       # php-version: '8.4'
       # phpstan-args: 'analyse --no-progress --memory-limit=-1'
 
+  tests:
+    uses: playwright-php/.github/.github/workflows/Tests.yml@main
+    with:
+      # php-versions: '["8.2", "8.3", "8.4", "8.5", "8.6"]'
+      # php-extensions: ''
+      # dependency-versions: 'highest'
+      phpunit-args: '--testsuite=unit'
+      # coverage: false
+
   # Not the shared E2E workflow: each run first requires one Behat major with
   # `composer require`, which the shared workflow cannot do. The steps follow E2E.yml.
   # Browser tests run on the lowest and the highest PHP only.
-  tests:
-    name: "Tests (PHP ${{ matrix.php-version }}, Behat ${{ matrix.behat }}, ${{ matrix.dependencies }})"
+  integration:
+    name: "Integration (PHP ${{ matrix.php-version }}, Behat ${{ matrix.behat }}, ${{ matrix.dependencies }})"
     runs-on: ubuntu-latest
 
     strategy:
@@ -117,10 +126,10 @@ jobs:
           done
           exit 1
 
-      - name: "Run PHPUnit (unit, integration and a real Behat run)"
+      - name: "Run PHPUnit (integration and a real Behat run)"
         run: |
           vendor/bin/phpunit --version
-          vendor/bin/phpunit
+          vendor/bin/phpunit --testsuite=integration
 
       - name: "Screenshots: save those of failed scenarios"
         if: failure()
